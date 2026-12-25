@@ -71,12 +71,14 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import io.legado.app.R
+import io.legado.app.base.windowBackgroundColor
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
 import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.feature.reader.ReaderBackgroundSurface
 import io.legado.app.feature.reader.ReaderCanvasSurface
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
+import io.legado.app.feature.reader.core.model.opaqueReaderPageBaseColor
 import io.legado.app.feature.reader.core.model.readerBackgroundAlpha
 import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
@@ -629,9 +631,15 @@ fun ReadBookRouteScreen(
         runCatching { Color(android.graphics.Color.parseColor(backgroundValue)) }
             .getOrDefault(if (readStyleMode == ReadStyleMode.Night) Color.Black else Color.White)
     }
-    val readerSurfaceColor = if (usesImageBackground) {
-        readerBackground.meanColorArgb.takeIf { it != 0 }?.let(::Color) ?: readerPlaceholderColor
-    } else readerPlaceholderColor
+    // 页面底色必须不透明：透明主题下 colorScheme.surface 是透明色，页面透底会让覆盖/仿真翻页
+    // 时上层页透出下层页正文（前一页文字半透明、两页重叠）。非不透明时叠到不透明窗口底色上。
+    val opaquePageFallback = windowBackgroundColor()
+    val readerSurfaceColor = opaqueReaderPageBaseColor(
+        if (usesImageBackground) {
+            readerBackground.meanColorArgb.takeIf { it != 0 }?.let(::Color) ?: readerPlaceholderColor
+        } else readerPlaceholderColor,
+        opaquePageFallback,
+    )
     val readerEntranceSettled = animatedVisibilityScope?.transition?.let { transition ->
         !transition.isRunning &&
             transition.currentState == EnterExitState.Visible &&

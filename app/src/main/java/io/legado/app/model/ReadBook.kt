@@ -172,6 +172,15 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     @Volatile
     var readerChapterInputWindow = ReaderChapterInputWindow()
         private set
+
+    /**
+     * 当前窗口里的正文是按哪一版「净化规则 + 本书净化开关」处理出来的。
+     * 规则表/开关变化后它与 [contentRulesKey] 不再相等：离开阅读页期间规则被改过时，
+     * 重新进同一本书（`upData` 复用窗口）必须丢弃旧窗口重新加载，否则会一直显示按旧规则
+     * 替换过的正文。
+     */
+    @Volatile
+    private var windowContentRulesKey: Long = -1L
     @Volatile
     private var readerPaginationSnapshots = emptyMap<Int, ReaderChapterPaginationSnapshot>()
     @Volatile
@@ -392,6 +401,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         if (durChapterIndex != book.durChapterIndex) {
             durChapterIndex = book.durChapterIndex
             durChapterPos = book.durChapterPos
+            clearTextChapter()
+        } else if (readerChapterInputWindow.current != null &&
+            windowContentRulesKey != contentRulesKey(book)
+        ) {
+            // 离开阅读页期间替换净化/本书净化开关变过：重进同一本书不能复用按旧规则处理的正文。
             clearTextChapter()
         }
         callBack?.upMenuView()
@@ -851,7 +865,31 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         clearExpiredChapterLoadingJob(true)
         clearTranslationObserverJobs()
         readerChapterInputWindow = ReaderChapterInputWindow()
+        windowContentRulesKey = -1L
         clearReaderPagination()
+    }
+
+    /** 替换规则表版本 + 本书是否启用净化：正文处理的输入指纹。 */
+    private fun contentRulesKey(book: Book): Long {
+        val useReplace = book.getUseReplaceRule(
+            otherSettingsGateway.currentSettings.replaceEnableDefault
+        )
+        return (ContentProcessor.rulesRevision shl 1) or (if (useReplace) 1L else 0L)
+    }
+
+    /**
+     * 替换规则或本书净化开关变化后重载当前章正文。
+     *
+     * 不能只调 [loadContent]：上一次加载若因切主题/取消而没走到 removeLoading，章节会一直留在
+     * loadingChapters 里，本次重载会被 addLoading 静默吞掉，正文就停在按旧规则算出的结果上
+     * （表现为停用/删除规则、关掉本书净化都没反应）。这里先清掉当前章的加载占位再重载。
+     */
+    fun reloadContentAfterRuleChange() {
+        synchronized(this) {
+            loadingChapters.remove(durChapterIndex)
+            loadingChapterThemeGenerations.remove(durChapterIndex)
+        }
+        loadContent(resetPageOffset = false)
     }
 
     @Synchronized
@@ -876,6 +914,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             -1 -> readerChapterInputWindow.copy(previous = input)
             0 -> {
                 durChapterPos = ReaderSemanticLocation.clampOffset(input.source.semanticContent, durChapterPos)
+                windowContentRulesKey = contentRulesKey(input.book)
                 readerChapterInputWindow.copy(current = input)
             }
             1 -> readerChapterInputWindow.copy(next = input)
@@ -1530,6 +1569,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun loadOrUpContent(success: (() -> Unit)? = null) {
+        val currentBook = book
+        if (currentBook != null && readerChapterInputWindow.current != null &&
+            windowContentRulesKey != contentRulesKey(currentBook)
+        ) {
+            // 规则变化后旧窗口已失效（例如离开阅读页期间改了净化规则），重新加载而不是原地重绘。
+            clearTextChapter()
+        }
         if (readerChapterInputWindow.current == null) {
             val preserveReadAloudPosition = isCurrentBookReadAloud &&
                     BaseReadAloudService.currentChapterIndex == durChapterIndex

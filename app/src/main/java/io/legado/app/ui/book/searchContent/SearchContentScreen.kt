@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.searchContent
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -67,16 +69,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.SearchContentHistory
 import io.legado.app.data.repository.SearchContentChangedException
+import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveHorizontalPadding
 import io.legado.app.ui.widget.components.AppDenseTextField
 import io.legado.app.ui.widget.components.EmptyMessage
 import io.legado.app.ui.widget.components.button.series.MediumOutlinedButton
+import io.legado.app.ui.widget.components.button.series.MediumToggleButton
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.button.series.SmallToggleButton
 import io.legado.app.ui.widget.components.button.series.ToggleStyle
@@ -105,8 +110,23 @@ fun SearchContentRouteScreen(
     val query = rememberTextFieldState(initialText = state.searchQuery)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var focusPending by rememberSaveable { mutableStateOf(autoFocus) }
     var imeVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.replaceNotice) {
+        val notice = state.replaceNotice ?: return@LaunchedEffect
+        val message = when (notice) {
+            is SearchReplaceNotice.Replaced ->
+                context.getString(R.string.search_replace_done, notice.count)
+            SearchReplaceNotice.InvalidRegex ->
+                context.getString(R.string.search_replace_invalid_regex)
+            SearchReplaceNotice.NoMatches ->
+                context.getString(R.string.search_replace_no_matches)
+        }
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        viewModel.onIntent(SearchContentIntent.ConsumeReplaceNotice)
+    }
     val currentChapterResult = remember(state.searchResults, state.durChapterIndex) {
         state.searchResults.indexOfFirst { it.chapterIndex == state.durChapterIndex }
     }
@@ -202,6 +222,8 @@ private fun SearchContentSheet(
     val historyListState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    var replaceExpanded by rememberSaveable { mutableStateOf(false) }
+    val replaceQuery = rememberTextFieldState()
     val hideKeyboard = {
         focusManager.clearFocus()
         keyboardController?.hide()
@@ -222,13 +244,42 @@ private fun SearchContentSheet(
                     hideKeyboard()
                 },
             )
-            if (state.searchResults.isNotEmpty()) {
-                AppText(
-                    text = stringResource(R.string.search_result_count, state.searchResults.size),
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    style = LegadoTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (state.searchResults.isNotEmpty()) {
+                    AppText(
+                        text = stringResource(R.string.search_result_count, state.searchResults.size),
+                        modifier = Modifier.weight(1f),
+                        style = LegadoTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                MediumToggleButton(
+                    modifier = Modifier.height(denseFieldHeight()),
+                    checked = replaceExpanded,
+                    onCheckedChange = { replaceExpanded = it },
+                    style = ToggleStyle.Tonal,
+                    icon = Icons.Default.FindReplace,
+                    text = stringResource(R.string.replace),
+                )
+            }
+            AnimatedVisibility(visible = replaceExpanded) {
+                SearchReplaceField(
+                    query = query,
+                    replaceQuery = replaceQuery,
+                    state = state,
+                    onReplaceAll = {
+                        onIntent(SearchContentIntent.ReplaceAll(replaceQuery.text.toString()))
+                        hideKeyboard()
+                    },
                 )
             }
         }
@@ -333,6 +384,85 @@ private fun SearchContentField(
         onKeyboardAction = { onSearch() },
         lineLimits = TextFieldLineLimits.SingleLine,
     )
+}
+
+/**
+ * 「查找 → 替换」输入区：替换词 + 全部替换。
+ *
+ * 替换会把当前搜索词落成一条本书作用域的净化规则，因此需要已有搜索结果（才能确认命中与数量），
+ * 且查找词与替换词不能相同；正则模式下先确认表达式能编译。
+ */
+@Composable
+private fun SearchReplaceField(
+    query: TextFieldState,
+    replaceQuery: TextFieldState,
+    state: SearchContentUiState,
+    onReplaceAll: () -> Unit,
+) {
+    val queryText = query.text.toString()
+    val replacement = replaceQuery.text.toString()
+    val canReplace = !state.isSearching &&
+        state.searchResults.isNotEmpty() &&
+        queryText.isNotBlank() &&
+        queryText == state.searchQuery &&
+        replacement != queryText
+    val label = stringResource(R.string.search_replace_with)
+    val fieldHeight = denseFieldHeight()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppDenseTextField(
+                state = replaceQuery,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = label },
+                placeholder = { AppText(label) },
+                placeholderText = label,
+                leadingIcon = { AppIcon(Icons.Default.FindReplace, contentDescription = null) },
+                trailingIcon = if (replacement.isNotEmpty()) {
+                    {
+                        SmallPlainButton(
+                            onClick = { replaceQuery.setTextAndPlaceCursorAtEnd("") },
+                            icon = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.clear),
+                        )
+                    }
+                } else null,
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
+            MediumOutlinedButton(
+                onClick = onReplaceAll,
+                modifier = Modifier.height(fieldHeight),
+                enabled = canReplace,
+                icon = Icons.Default.FindReplace,
+                text = stringResource(R.string.search_replace_all),
+            )
+        }
+        AppText(
+            text = stringResource(R.string.search_replace_hint),
+            style = LegadoTheme.typography.labelSmall,
+            color = LegadoTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * `AppDenseTextField` 的实际最小高度（Miuix 45dp / Coui 52dp / 其余 48dp）。
+ * 「替换」开关与「全部替换」按钮按它定高，和搜索/替换输入框保持同一行高。
+ */
+@Composable
+private fun denseFieldHeight(): Dp = when (LegadoTheme.composeEngine) {
+    ComposeEngine.Miuix -> 45.dp
+    ComposeEngine.Coui -> 52.dp
+    else -> 48.dp
 }
 
 @Composable

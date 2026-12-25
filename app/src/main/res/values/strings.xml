@@ -4294,4 +4294,10 @@
     <string name="dimensional_bookshelf_counter" translatable="false">%1$02d / %2$02d</string>
     <string name="dimensional_bookshelf_previous_book">Previous book</string>
     <string name="dimensional_bookshelf_next_book">Next book</string>
+    <string name="search_replace_with">Replace with</string>
+    <string name="search_replace_all">Replace all</string>
+    <string name="search_replace_hint">Replacement is saved as a book-scoped replace rule and also applies to chapters not yet downloaded. Manage or undo it in Replace.</string>
+    <string name="search_replace_done">Replaced %1$d occurrence(s) and saved as a replace rule for this book</string>
+    <string name="search_replace_invalid_regex">Invalid regular expression</string>
+    <string name="search_replace_no_matches">No matching content to replace</string>
 </resources>

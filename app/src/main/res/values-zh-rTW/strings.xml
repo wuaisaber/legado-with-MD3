@@ -3389,4 +3389,10 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="search_replace_with">取代為</string>
+    <string name="search_replace_all">全部取代</string>
+    <string name="search_replace_hint">取代會儲存為本書的取代規則，尚未下載的章節同樣生效；可在「替換淨化」中停用或刪除來撤銷。</string>
+    <string name="search_replace_done">已取代 %1$d 處，並儲存為本書的取代規則</string>
+    <string name="search_replace_invalid_regex">正規表示式無效</string>
+    <string name="search_replace_no_matches">沒有可取代的匹配內容</string>
 </resources>

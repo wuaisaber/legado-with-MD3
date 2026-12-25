@@ -905,6 +905,7 @@ val appModule = module {
             searchResultIndex = route.searchResultIndex,
             bookRepository = get(),
             searchContentRepository = get(),
+            replaceRuleRepository = get(),
             appUiConfigurationGateway = get(),
         )
     }

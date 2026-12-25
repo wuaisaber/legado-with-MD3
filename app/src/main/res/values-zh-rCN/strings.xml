@@ -4287,4 +4287,10 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="search_replace_with">替换为</string>
+    <string name="search_replace_all">全部替换</string>
+    <string name="search_replace_hint">替换会保存为本书的替换规则，尚未下载的章节同样生效；可在「替换净化」中停用或删除来撤销。</string>
+    <string name="search_replace_done">已替换 %1$d 处，并保存为本书的替换规则</string>
+    <string name="search_replace_invalid_regex">正则表达式无效</string>
+    <string name="search_replace_no_matches">没有可替换的匹配内容</string>
 </resources>

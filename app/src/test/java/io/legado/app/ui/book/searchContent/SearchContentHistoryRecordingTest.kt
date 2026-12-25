@@ -91,6 +91,7 @@ class SearchContentHistoryRecordingTest {
             searchResultIndex = 0,
             bookRepository = BookRepository(db.bookDao, db.bookChapterDao, db),
             searchContentRepository = SearchContentRepository(historyDao = db.searchContentHistoryDao),
+            replaceRuleRepository = io.legado.app.data.repository.ReplaceRuleRepository(db.replaceRuleDao),
             appUiConfigurationGateway = object : io.legado.app.domain.gateway.AppUiConfigurationGateway {
                 private val state = kotlinx.coroutines.flow.MutableStateFlow(
                     io.legado.app.domain.model.settings.AppUiConfiguration()

@@ -447,7 +447,7 @@ class ReplaceRuleViewModel(
             ReadBook.saveRead()
             _bookState.update { it.copy(replaceEnabled = enabled) }
             // 本书开关不走规则表，仓储收不到写入事件，这里直接让当前书重载正文。
-            ReadBook.loadContent(resetPageOffset = false)
+            ReadBook.reloadContentAfterRuleChange()
         }
     }
 

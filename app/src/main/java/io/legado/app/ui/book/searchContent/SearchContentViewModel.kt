@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.SearchContentHistory
 import io.legado.app.data.repository.BookRepository
+import io.legado.app.data.repository.ReplaceRuleRepository
 import io.legado.app.data.repository.SearchContentRepository
 import io.legado.app.domain.gateway.AppUiConfigurationGateway
+import io.legado.app.model.ReadBook
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -35,7 +37,16 @@ data class SearchContentUiState(
     val shouldAutoScroll: Boolean = false,
     val isEInkMode: Boolean = false,
     val resultOpened: Boolean = false,
+    /** 一次性提示：由界面消费并转成 Toast。 */
+    val replaceNotice: SearchReplaceNotice? = null,
 )
+
+/** 「全部替换」的结果提示。 */
+sealed interface SearchReplaceNotice {
+    data class Replaced(val count: Int) : SearchReplaceNotice
+    data object InvalidRegex : SearchReplaceNotice
+    data object NoMatches : SearchReplaceNotice
+}
 
 sealed interface SearchContentIntent {
     data class UpdateQuery(val value: String) : SearchContentIntent
@@ -50,6 +61,10 @@ sealed interface SearchContentIntent {
     data object StopSearch : SearchContentIntent
     data object MarkAutoScrollDone : SearchContentIntent
     data class OpenResult(val result: SearchResult) : SearchContentIntent
+
+    /** 把当前搜索结果里的查找词替换为 [replacement]，并保存为本书的净化规则。 */
+    data class ReplaceAll(val replacement: String) : SearchContentIntent
+    data object ConsumeReplaceNotice : SearchContentIntent
 }
 
 class SearchContentViewModel(
@@ -58,6 +73,7 @@ class SearchContentViewModel(
     private val searchResultIndex: Int,
     private val bookRepository: BookRepository,
     private val searchContentRepository: SearchContentRepository,
+    private val replaceRuleRepository: ReplaceRuleRepository,
     private val appUiConfigurationGateway: AppUiConfigurationGateway,
 ) : ViewModel() {
     private val restoredSession = if (initialSearchWord == null) {
@@ -133,6 +149,9 @@ class SearchContentViewModel(
             SearchContentIntent.MarkAutoScrollDone ->
                 _uiState.update { it.copy(shouldAutoScroll = false) }
             is SearchContentIntent.OpenResult -> openResult(intent.result)
+            is SearchContentIntent.ReplaceAll -> replaceAll(intent.replacement)
+            SearchContentIntent.ConsumeReplaceNotice ->
+                _uiState.update { it.copy(replaceNotice = null) }
         }
     }
 
@@ -236,6 +255,59 @@ class SearchContentViewModel(
                         _uiState.update { it.copy(searchResults = results.toImmutableList()) }
                     }
                 }
+        }
+    }
+
+    /**
+     * 把当前搜索结果里的查找词替换为 [replacement]。
+     *
+     * 不直接改缓存：缓存只覆盖已下载章节，重新缓存就会丢，在线书也改不了源站。这里保存一条
+     * 本书作用域的净化规则（[buildSearchReplaceRule]），由 ContentProcessor 每次处理章节正文时
+     * 应用——已缓存、尚未缓存、重新缓存后的章节都生效，并可在「替换净化」里停用/删除撤销。
+     * 写入后规则变更事件会让阅读页重载当前章正文；这里再按新规则重跑一次搜索。
+     */
+    private fun replaceAll(replacement: String) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val query = state.searchQuery
+        if (query.isBlank() || replacement == query) return
+        if (state.regexReplace && runCatching { Regex(query) }.isFailure) {
+            _uiState.update { it.copy(replaceNotice = SearchReplaceNotice.InvalidRegex) }
+            return
+        }
+        val replacedCount = state.searchResults.size
+        if (replacedCount == 0) {
+            _uiState.update { it.copy(replaceNotice = SearchReplaceNotice.NoMatches) }
+            return
+        }
+        stopSearch()
+        _uiState.update { it.copy(searchResults = persistentListOf(), error = null) }
+        viewModelScope.launch {
+            // 图片书与本地 EPUB 默认关闭净化，不打开的话新规则不会生效。
+            book.setUseReplaceRule(true)
+            bookRepository.update(book)
+            ReadBook.book?.takeIf { it.bookUrl == book.bookUrl }?.let { liveBook ->
+                liveBook.setUseReplaceRule(true)
+                if (liveBook !== book) bookRepository.update(liveBook)
+            }
+            val rule = buildSearchReplaceRule(
+                book = book,
+                query = query,
+                replacement = replacement,
+                isRegex = state.regexReplace,
+                order = replaceRuleRepository.getNextOrder(),
+            )
+            // insert 会刷新 ContentProcessor 的规则缓存并发出 ruleChanges，阅读页据此重载正文。
+            replaceRuleRepository.insert(rule)
+            _uiState.update {
+                it.copy(
+                    book = book,
+                    replaceEnabled = true,
+                    replaceNotice = SearchReplaceNotice.Replaced(replacedCount),
+                )
+            }
+            // 规则已生效：按新正文重跑一次搜索，被替换掉的旧命中会随之消失。
+            executeSearch()
         }
     }
 

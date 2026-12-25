@@ -54,7 +54,7 @@ class ReadReplaceRuleDelegate(
         scope.launch {
             replaceRuleRepository.ruleChanges.collect {
                 Coroutine.async(scope, Dispatchers.IO) {
-                    ReadBook.book?.let { ReadBook.loadContent(resetPageOffset = false) }
+                    ReadBook.book?.let { ReadBook.reloadContentAfterRuleChange() }
                 }
             }
         }
@@ -96,7 +96,7 @@ class ReadReplaceRuleDelegate(
         Coroutine.async(scope, Dispatchers.IO) {
             ReadBook.book?.let {
                 ContentProcessor.get(it.name, it.origin).upReplaceRules()
-                ReadBook.loadContent(resetPageOffset = false)
+                ReadBook.reloadContentAfterRuleChange()
             }
         }
     }
