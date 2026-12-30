@@ -1,0 +1,27 @@
+name: 维护任务
+description: 构建、发布、依赖、文档、上游同步等非缺陷、非新功能任务
+title: "[Task] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 这次要完成什么、为什么做
+      placeholder: 例如：补充 Fork 发布校验脚本，避免版本号/签名/资产命名回归
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 怎样算完成，尽量可验证
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明
+      description: 相关文件、命令、风险或注意事项
