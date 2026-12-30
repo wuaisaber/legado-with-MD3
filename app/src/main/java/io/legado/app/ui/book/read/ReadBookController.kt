@@ -397,12 +397,9 @@ class ReadBookController(
     }
 
     override fun previewBrightness(value: Int) {
-        val targetBrightness = value.coerceIn(0, 100) / 100f
-        val attributes = activity.window.attributes
-        if (attributes.screenBrightness != targetBrightness) {
-            attributes.screenBrightness = targetBrightness
-            activity.window.attributes = attributes
-        }
+        // 跟随系统时窗口亮度必须保持 BRIGHTNESS_OVERRIDE_NONE，任何迟到的预览回调都不能把它写死。
+        if (readBrightnessAuto) return
+        applyWindowBrightness(auto = false, value = value)
     }
 
     // Callbacks to Activity for operations that require Activity-level state
@@ -555,6 +552,13 @@ class ReadBookController(
     private var screenTimeOut: Long = 0
     private var appliedDarkTheme: Boolean? = null
     private var appliedReadTheme: ReadStyleResolver.ReadStyleMode? = null
+    /**
+     * 最近一次生效的「跟随系统亮度」状态。
+     * 切换意图先更新内存状态并同步发出 Effect，持久化写入是异步的；
+     * 预览/设置亮度若去读配置快照可能拿到旧值，所以由 Effect 与恢复时同步维护。
+     */
+    @Volatile
+    private var readBrightnessAuto: Boolean = true
     private val originalRequestedOrientation = activity.requestedOrientation
     private val originalScreenBrightness = activity.window.attributes.screenBrightness
     private val originalKeepScreenOn =
@@ -1993,6 +1997,10 @@ class ReadBookController(
     fun onResume() {
         setOrientation()
         upSystemUiVisibility()
+        // 返回前台/从其他路由回来后重新按当前设置落一次窗口亮度：
+        // 系统或其它页面（如漫画阅读器恢复的原始亮度）可能已改过 window.attributes，
+        // 只在 onRouteInitialized 设置一次会让「跟随系统」退化成固定亮度。
+        applyReadBrightness()
         upScreenTimeOut()
         handleEffect(ReadBookEffect.UpTime)
         registerTimeBatteryReceiver()
@@ -2629,9 +2637,10 @@ class ReadBookController(
             is ReadBookEffect.ShowToast -> activity.toastOnUi(effect.message)
             is ReadBookEffect.LongToast -> activity.longToastOnUi(effect.message)
             is ReadBookEffect.SetBrightness -> {
-                val lp = activity.window.attributes
-                lp.screenBrightness = effect.value / 100f
-                activity.window.attributes = lp
+                // 跟随系统时只保存数值，不改窗口亮度；避免迟到的提交把跟随系统写死成固定亮度。
+                if (!readBrightnessAuto) {
+                    applyWindowBrightness(auto = false, value = effect.value)
+                }
             }
 
             // ── 依赖 Launcher 的 Effect：由路由层处理，不在本类 ──
@@ -2662,13 +2671,8 @@ class ReadBookController(
             }
 
             is ReadBookEffect.ToggleBrightnessAuto -> {
-                val lp = activity.window.attributes
-                if (effect.auto) {
-                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                } else {
-                    lp.screenBrightness = effect.value / 100f
-                }
-                activity.window.attributes = lp
+                readBrightnessAuto = effect.auto
+                applyWindowBrightness(auto = effect.auto, value = effect.value)
             }
 
             // ── Phase 4: Activity-dependent effects ──
@@ -3349,13 +3353,25 @@ class ReadBookController(
     }
 
     private fun applyReadBrightness() {
-        val lp = activity.window.attributes
-        lp.screenBrightness = if (ReadBookConfig.brightnessAuto) {
+        readBrightnessAuto = ReadBookConfig.brightnessAuto
+        applyWindowBrightness(readBrightnessAuto, ReadBookConfig.readBrightness)
+    }
+
+    /**
+     * 统一写窗口亮度：跟随系统用 BRIGHTNESS_OVERRIDE_NONE 交还给系统亮度，
+     * 手动模式才写固定比例；值没变时不重复赋值，避免无谓的 relayout。
+     */
+    private fun applyWindowBrightness(auto: Boolean, value: Int) {
+        val targetBrightness = if (auto) {
             WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         } else {
-            ReadBookConfig.readBrightness / 100f
+            value.coerceIn(0, 100) / 100f
         }
-        activity.window.attributes = lp
+        val lp = activity.window.attributes
+        if (lp.screenBrightness != targetBrightness) {
+            lp.screenBrightness = targetBrightness
+            activity.window.attributes = lp
+        }
     }
 
     private fun restoreActivityWindowState() {

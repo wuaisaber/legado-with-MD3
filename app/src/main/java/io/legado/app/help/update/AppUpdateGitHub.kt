@@ -24,7 +24,8 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
 
     private val otherSettingsGateway get() = org.koin.core.context.GlobalContext.get().get<io.legado.app.domain.gateway.OtherSettingsGateway>()
 
-    private const val repoPath = "HapeLee/legado-with-MD3"
+    // 本 Fork 的更新检查只认自己的仓库，避免提示并下载上游签名不同的安装包。
+    private const val repoPath = "wuaisaber/legado-with-MD3"
     private const val githubApiBaseUrl = "https://api.github.com/repos/$repoPath/releases"
     private const val manifestTimeoutMillis = 2500L
     private const val checkTimeoutMillis = 15000L
@@ -131,11 +132,12 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
 
     private suspend fun getApiReleases(variant: AppVariant): List<GithubRelease> {
         if (variant == AppVariant.ALL) {
-            val releases = parseReleaseList(getGithubApiBody(githubApiBaseUrl))
+            val releases = getGithubApiBody(githubApiBaseUrl)
+                ?.let(::parseReleaseList)
+                .orEmpty()
             val latestOfficial = try {
-                GSON.fromJsonObject<GithubRelease>(
-                    getGithubApiBody("$githubApiBaseUrl/latest")
-                ).getOrThrow()
+                getGithubApiBody("$githubApiBaseUrl/latest")
+                    ?.let { GSON.fromJsonObject<GithubRelease>(it).getOrNull() }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -149,7 +151,9 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
         } else {
             githubApiBaseUrl
         }
-        val body = getGithubApiBody(url)
+        // 仓库还没有任何 Release 时 GitHub 返回 404，按「没有可用版本」处理，
+        // 由 resolveLatest 统一提示「已是最新版本」，而不是抛出 404 错误。
+        val body = getGithubApiBody(url) ?: return emptyList()
         return when (variant) {
             AppVariant.OFFICIAL -> listOf(
                 GSON.fromJsonObject<GithubRelease>(body)
@@ -208,12 +212,13 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
         }
     }
 
-    private suspend fun getGithubApiBody(url: String): String {
+    private suspend fun getGithubApiBody(url: String): String? {
         val response = okHttpClient.newCallResponse {
             url(url)
             addGithubApiHeaders()
         }
         response.use {
+            if (it.code == 404) return null
             val body = it.body.text()
             if (!it.isSuccessful) throw githubApiException(it.code, it.headers, body)
             if (body.isBlank()) throw NoStackTraceException("获取新版本出错")

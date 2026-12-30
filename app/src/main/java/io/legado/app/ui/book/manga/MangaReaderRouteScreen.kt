@@ -193,12 +193,8 @@ fun MangaReaderRouteScreen(
                     effect.sourceType,
                 )
                 is MangaReaderEffect.SetWindowBrightness -> {
-                    activity.window.attributes = activity.window.attributes.apply {
-                        screenBrightness = if (effect.auto) {
-                            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                        } else {
-                            (effect.brightness / 255f).coerceIn(0f, 1f)
-                        }
+                    if (currentIsTopRoute) {
+                        applyMangaWindowBrightness(activity, effect.auto, effect.brightness)
                     }
                 }
                 is MangaReaderEffect.ShareImage -> activity.share(
@@ -220,6 +216,21 @@ fun MangaReaderRouteScreen(
         }
     }
 
+    // 进入漫画页前窗口的亮度，首次组合时记下，退出时恢复。
+    val originalWindowBrightness = remember(activity) {
+        activity.window.attributes.screenBrightness
+    }
+    // 进入漫画页/设置变化/回到前台时都按当前设置落一次亮度。只在设置变更的 Effect 里写，
+    // 会让页面继承上一个页面留下的固定亮度：漫画页「跟随系统」时不再随系统亮度变化，
+    // 手动亮度也不会在进入时生效。
+    val mangaAutoBrightness = state.settings.autoBrightness
+    val mangaBrightness = state.settings.brightness
+    LaunchedEffect(activity, isTopRoute, mangaAutoBrightness, mangaBrightness) {
+        if (isTopRoute) {
+            applyMangaWindowBrightness(activity, mangaAutoBrightness, mangaBrightness)
+        }
+    }
+
     DisposableEffect(lifecycleOwner, viewModel, networkChangedListener) {
         var hasResumed = false
         fun resumeSession() {
@@ -232,6 +243,10 @@ fun MangaReaderRouteScreen(
             viewModel.onIntent(MangaReaderIntent.ResumeSession)
             if (hasResumed) viewModel.onIntent(MangaReaderIntent.ReloadContent)
             hasResumed = true
+            if (currentIsTopRoute) {
+                val settings = viewModel.uiState.value.settings
+                applyMangaWindowBrightness(activity, settings.autoBrightness, settings.brightness)
+            }
         }
 
         fun pauseSession() {
@@ -256,8 +271,11 @@ fun MangaReaderRouteScreen(
         }
     }
 
-    DisposableEffect(activity, viewModel, restoreSystemBarsVisible) {
-        val originalBrightness = activity.window.attributes.screenBrightness
+    val currentRestoreSystemBarsVisible by rememberUpdatedState(restoreSystemBarsVisible)
+    // 只按页面实例建一次：进入时记下原亮度，退出时恢复。不能把会变化的状态放进 key，
+    // 否则 effect 重启会把漫画页自己设置的亮度当成「原亮度」记下来，退出后带给上一个页面。
+    DisposableEffect(activity, viewModel) {
+        val originalBrightness = originalWindowBrightness
         activity.activeMangaKeyHandler = fun(keyCode: Int): Boolean {
             if (!currentIsTopRoute) return false
             val settings = viewModel.uiState.value.settings
@@ -295,7 +313,7 @@ fun MangaReaderRouteScreen(
             activity.window.attributes = activity.window.attributes.apply {
                 screenBrightness = originalBrightness
             }
-            activity.toggleSystemBar(restoreSystemBarsVisible)
+            activity.toggleSystemBar(currentRestoreSystemBarsVisible)
         }
     }
 
@@ -405,4 +423,21 @@ internal fun resolveMangaReaderSystemBarsVisible(
 ): Boolean? {
     if (!isTopRoute || !hasWindowFocus || hasModalOverlay) return null
     return menuVisible
+}
+
+/**
+ * 漫画页的窗口亮度：跟随系统用 BRIGHTNESS_OVERRIDE_NONE 交还给系统亮度，
+ * 手动模式写 0..1 的固定比例。值没变时不重复赋值。
+ */
+private fun applyMangaWindowBrightness(activity: MainActivity, auto: Boolean, brightness: Int) {
+    val target = if (auto) {
+        WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    } else {
+        (brightness / 255f).coerceIn(0f, 1f)
+    }
+    val lp = activity.window.attributes
+    if (lp.screenBrightness != target) {
+        lp.screenBrightness = target
+        activity.window.attributes = lp
+    }
 }
